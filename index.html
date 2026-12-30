@@ -434,6 +434,8 @@ const REC_GROUPS = ["Base prep","Sauces & dressings","Power Bowl","Balanced Meal
 const REC_TYPES = ["VEG","NON-VEG","EGG","VEG / NON-VEG"];
 const DISH_CHECK = "Weight within ±10 g of total · Looks like the photo · clean rim · Sauce cup closed · label + seal on";
 const ICONS = {
+  custs:'<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 .8 3 2.7 3 5.5"/>',
+  shop:'<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',
   reports:'<path d="M6 3h9l4 4v14H6zM9 17v-4M12 17v-7M15 17v-2"/>',
   close:'<path d="M5 4h14v16H5zM8 8h8M8 12h3M8 16h3M15 12v4"/>',
   pay:'<path d="M7 4h10M7 9h10M8 4c7 0 7 9 0 9l7 7"/>',
@@ -608,6 +610,7 @@ async function loadStatic(quiet){
       fetchAll(()=>sb.from("sops").select("*").order("sort")),
       fetchAll(()=>(S.isPartner?sb.rpc("partner_dishes"):sb.from("recipes").select("*")).order("sort"))]);
     const plans = await fetchAll(()=>sb.from("plans").select("*").order("sort"));
+    if(S.isAdmin){ const q=await sb.from("shop_settings").select("*").maybeSingle(); if(q.error) throw q.error; S.shop=q.data; S.custs=await fetchAll(()=>sb.rpc("customer_list").order("joined",{ascending:false}).order("id")); }
     const people = S.isAdmin ? await fetchAll(()=>sb.from("profiles").select("*").order("created_at")) : null;
     S.outlets=o; S.sops=s; S.recipes=r; S.plans=plans; if(people) S.people=people;
     const sig=JSON.stringify([o,S.people]); if(!quiet || sig!==headSig) renderHeader(); headSig=sig;
@@ -663,7 +666,7 @@ async function run(promise, okMsg){
 /* ================= shell ================= */
 /* [tab, label, on the phone's bottom bar]. On a computer every page is in the left menu; on a phone the rest open from More. */
 function tabsFor(){ return S.isRider ? [["ride","Deliveries",1],["rdone","Done today",1]] : S.isPartner ? [["dash","Overview",1],["orders","Orders",1],["today","Today",1],["pay","Payouts",1],["close","Daily closing",0],["subs","Plans",0],["stock","Stock",0],["history","Order history",0],["checks","Checks",0],["reports","Reports",0]] : S.isAdmin
-  ? [["dash","Dashboard",1],"Daily operations",["orders","Orders",1],["history","Order history",0],["today","Today",0],["subs","Plans",1],"Menu and stock",["menu","Menu",1],["stock","Stock",0],["guide","SOP and recipes",0],"Accounts",["close","Daily closing",0],["pay","Partner payouts",0],["reports","Reports",0],"Management",["team","Team and outlets",0],["checks","Checks",0]]
+  ? [["dash","Dashboard",1],"Daily operations",["orders","Orders",1],["history","Order history",0],["today","Today",0],["subs","Plans",1],["custs","Customers",0],"Menu and stock",["menu","Menu",1],["stock","Stock",0],["guide","SOP and recipes",0],"Accounts",["close","Daily closing",0],["pay","Partner payouts",0],["reports","Reports",0],"Management",["team","Team and outlets",0],["shop","Customer app settings",0],["checks","Checks",0]]
   : [["orders","Orders",1],["today","Today",1],["subs","Plans",1],["stock","Stock",1],["menu","Menu on/off",0],["close","Closing",0],["ride","My deliveries",0],["history","Order history",0],0,["checks","Checks",0],["guide","SOP and recipes",0]]; }
 const inMore = t => t==="more" || tabsFor().some(x=>Array.isArray(x) && x[0]===t && !x[2]);
 function iconFor(t){ return ICONS[t]; }
@@ -916,7 +919,7 @@ function renderView(){
   const v=$("#view"); if(!v || !S.profile) return;
   if(S.tab==="close" && S.isStaff && document.activeElement && document.activeElement.dataset && document.activeElement.dataset.cl && v.contains(document.activeElement)) return; /* never wipe a box while someone types in it */
   const banner = S.offline ? `<div class="banner">You're offline. Changes won't save until the internet is back.</div>` : "";
-  const f = {dash:viewDash,today:viewToday,orders:viewOrders,stock:viewStock,checks:viewChecks,guide:viewGuide,team:viewTeam,subs:viewSubs,more:viewMore,reports:viewReports,close:viewClose,pay:viewPay,ride:viewRide,rdone:viewRideDone,menu:viewMenu,history:viewHistory}[S.tab] || viewDash;
+  const f = {dash:viewDash,today:viewToday,orders:viewOrders,stock:viewStock,checks:viewChecks,guide:viewGuide,team:viewTeam,subs:viewSubs,more:viewMore,reports:viewReports,close:viewClose,pay:viewPay,ride:viewRide,rdone:viewRideDone,menu:viewMenu,history:viewHistory,shop:viewShop,custs:viewCusts}[S.tab] || viewDash;
   const keep = document.activeElement && document.activeElement.id && /Search$/.test(document.activeElement.id) ? [document.activeElement.id, document.activeElement.selectionStart] : null;
   v.innerHTML = banner + `<div id="alertBar"></div>` + f(); if(S.isPartner) lockView(v); if(S.tab==="close"&&S.isStaff) clPaint(); paintAlerts();
   if(keep){ const el=document.getElementById(keep[0]); if(el){ el.focus(); try{el.setSelectionRange(keep[1],keep[1]);}catch(e){} } }
@@ -1051,8 +1054,8 @@ async function snapDialog(){ const y=addDays(todayStr(),-1), ds=[21,14,7,0].map(
   let i=0; const draw=()=>{ const g=pages[i]; openDialogBody(`<div class="sdots">${pages.map((x,n)=>`<i class="${n<=i?"on":""}"></i>`).join("")}</div><div class="sbody"><div class="scap">${g[0]}</div><div class="shd">${esc(g[1])}</div>${g[2]}</div><div class="dact"><button class="btn left" type="button" data-close>Close</button>${i?`<button class="btn" type="button" data-sn="-1">Back</button>`:""}${i<pages.length-1?`<button class="btn primary" type="button" data-sn="1">Next</button>`:""}</div>`); form.querySelectorAll("[data-sn]").forEach(b=>b.onclick=()=>{ i+=+b.dataset.sn; draw(); }); };
   const openDialogBody=h=>{ if(dlg.open) form.innerHTML=h; else openDialog(h,async()=>{}); }; draw(); }
 /* Reports page: every Excel file with one line on what is in it. */
-const REPS=[["stmt","Payout statement","Every order, HO share, cash, payments and the balance"],["outs","Kitchen sales report","Orders, sales, cash, online payment and expenses"],["orders","Order report","Every order with items, bill, payment and status"],["items","Dish report","How many of each dish were sold"],["days","Day report","Sales and orders for each day"],["hours","Hourly report","Orders and sales in each hour"],["cancels","Cancelled and not delivered","Orders that did not reach the customer, with the reason"],["closes","Daily closing","Sale, cash count, difference and bank deposit"],["exps","Expenses","Every expense with type and payment"],["subs","Subscribers","Plans, meals left, price and payment"],["dels","Plan deliveries","Every plan meal and if it was delivered"],["moves","Stock in and out","Goods received, used, wasted and counted"],["stock","Stock now","What is in the kitchen and its minimum"],["waste","Wastage","Food thrown away, with the reason"],["temps","Temperature","Fridge and freezer readings"]];
-function viewReports(){ const q=(S.repQ||"").trim().toLowerCase(), l=REPS.filter(r=>!(S.isPartner&&["subs","temps"].includes(r[0]))&&(r[0]!=="stmt"||!S.isPartner&&partnerOutlets().length)).filter(r=>!q||(r[1]+" "+r[2]).toLowerCase().includes(q)); return `<div class="sechead"><div><h2 class="sec">Reports</h2><div class="sub">${esc(rangeLabel())}, ${esc(S.outlet==="all"?"all kitchens":outletName(S.outlet))}. Opens in Excel or Google Sheets.</div></div></div><input class="search" id="repSearch" type="search" placeholder="Search reports" value="${esc(S.repQ||"")}" aria-label="Search reports" style="width:100%;margin-bottom:14px">${q||!S.isPartner?"":partnerOutlets().map(stmtCard).join("")}<div class="rep">${l.map(r=>`<div class="person"><div class="pn">${r[1]}</div><div class="sub">${r[2]}</div><button class="btn small" type="button" data-act="export" data-v="${r[0]}">Download</button></div>`).join("")||`<div class="empty">No report matches this search.</div>`}</div>`; }
+const REPS=[["stmt","Payout statement","Every order, HO share, cash, payments and the balance"],["outs","Kitchen sales report","Orders, sales, cash, online payment and expenses"],["orders","Order report","Every order with items, bill, payment and status"],["items","Dish report","How many of each dish were sold"],["days","Day report","Sales and orders for each day"],["hours","Hourly report","Orders and sales in each hour"],["cancels","Cancelled and not delivered","Orders that did not reach the customer, with the reason"],["closes","Daily closing","Sale, cash count, difference and bank deposit"],["exps","Expenses","Every expense with type and payment"],["custs","Customers","Every customer with mobile, address, orders and plan"],["subs","Subscribers","Plans, meals left, price and payment"],["dels","Plan deliveries","Every plan meal and if it was delivered"],["moves","Stock in and out","Goods received, used, wasted and counted"],["stock","Stock now","What is in the kitchen and its minimum"],["waste","Wastage","Food thrown away, with the reason"],["temps","Temperature","Fridge and freezer readings"]];
+function viewReports(){ const q=(S.repQ||"").trim().toLowerCase(), l=REPS.filter(r=>!(S.isPartner&&["custs","subs","temps"].includes(r[0]))&&(r[0]!=="stmt"||!S.isPartner&&partnerOutlets().length)).filter(r=>!q||(r[1]+" "+r[2]).toLowerCase().includes(q)); return `<div class="sechead"><div><h2 class="sec">Reports</h2><div class="sub">${esc(rangeLabel())}, ${esc(S.outlet==="all"?"all kitchens":outletName(S.outlet))}. Opens in Excel or Google Sheets.</div></div></div><input class="search" id="repSearch" type="search" placeholder="Search reports" value="${esc(S.repQ||"")}" aria-label="Search reports" style="width:100%;margin-bottom:14px">${q||!S.isPartner?"":partnerOutlets().map(stmtCard).join("")}<div class="rep">${l.map(r=>`<div class="person"><div class="pn">${r[1]}</div><div class="sub">${r[2]}</div><button class="btn small" type="button" data-act="export" data-v="${r[0]}">Download</button></div>`).join("")||`<div class="empty">No report matches this search.</div>`}</div>`; }
 document.addEventListener("input",e=>{ if(e.target.id==="repSearch"){ S.repQ=e.target.value; renderView(); } });
 function hqExports(on){ const live=S.orders.filter(okOrd), days=[...new Set(S.orders.map(o=>o.order_date))].sort(), grp=(l,k)=>{const m=new Map();l.forEach(o=>{const x=k(o);if(!m.has(x))m.set(x,[]);m.get(x).push(o);});return m;};
   return {outs:[["Kitchen","Orders","Total sales","Cash collected","Online payment","Zomato and Swiggy","Expenses","Not delivered or cancelled","Plan meals"],hqRows().map(r=>[r.name,r.orders,r.sales,r.cash,r.online,r.apps,r.exp,r.bad,r.pm.replace("/"," of ")])],
@@ -1107,7 +1110,7 @@ function ticket(o){
       ${o.customer_name||phone?`<div class="cust"><b>${esc(o.customer_name||"Customer")}</b>${phone?`<a class="btn small" href="tel:+91${phone}">Call</a>`:""}</div>`:""}
       ${o.address?`<div class="sub">${esc(o.address)}</div>`:""}
       ${o.rider_name?`<div><span class="chip acc">Rider: ${esc(o.rider_name)}</span></div>`:""}
-      <div class="sub">Placed: ${done||!singleDay()?`${singleDay()?"":esc(fmtDate(o.order_date))+", "}${fmtTime(receivedAt(o))}`:`<span data-wait="${esc(o.id)}">${waitText(o)}</span>`}</div></div>
+      <div class="sub">Placed: ${done||!singleDay()?`${singleDay()?"":esc(fmtDate(o.order_date))+", "}${fmtTime(receivedAt(o))}`:(o.times||{}).For&&o.status==="Received"?`for ${fmtTime(o.times.For)}`:`<span data-wait="${esc(o.id)}">${waitText(o)}</span>`}${o.rating?` · Customer rating ${o.rating} of 5`:""}</div></div>
     <div>${itemRows(o)}${o.note?`<div class="anote">Note: ${esc(o.note)}</div>`:""}${["Cancelled","Not delivered"].includes(o.status)&&t.Reason?`<div class="why">${o.status==="Cancelled"?"Rejected":"Not delivered"}: ${esc(t.Reason)}</div>`:""}
       <div class="obill"><span>Total bill</span>${+o.amount?`<span class="chip ${o.paid||t.Collected?"ok":"warn"}">${o.paid?"Paid":t.Collected?"Cash collected":"Not paid"}</span>`:""}<b>${+o.amount?rupees(o.amount):"–"}</b></div>
       ${next?`<div class="oact">${o.status==="Preparing"?`<button class="btn" type="button" data-act="more-time" data-id="${esc(o.id)}">Need more time</button>`:o.status==="Dispatched"?`<button class="btn" type="button" data-act="fail-order" data-id="${esc(o.id)}">Not delivered</button>`:""}<button class="btn primary${late?" late":""}" type="button" data-act="${o.status==="Received"?"open-alert":"advance"}" data-id="${esc(o.id)}">${next}${d?`<span class="cd" data-due="${esc(o.id)}">(${d.t})</span>`:""}</button></div>`:""}</div>
@@ -1561,18 +1564,55 @@ function accountDialog(){
   async (fd,sub) => { if(sub && sub.value==="logout"){ await sb.auth.signOut(); } });
 }
 
+/* ================= customers ================= */
+const istDay = t => new Date(t).toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});
+function custRows(){ const q=(S.custQ||"").trim().toLowerCase(), l=(S.custs||[]).filter(c=>!q||[c.name,c.phone,c.address,c.pincode,c.plan].join(" ").toLowerCase().includes(q));
+  return l.slice(0,200).map(c=>`<div class="li"><span><b>${esc(c.name||"No name yet")}</b> <span class="sub">${esc(c.phone)}</span><div class="sub">${c.address?`${esc(c.address)} ${esc(c.pincode)}`:"No address yet"}</div><div class="sub">Joined ${esc(fmtDate(istDay(c.joined)))}, ${+c.orders?`${c.orders} order${+c.orders===1?"":"s"}, ${rupees(c.spent)}`:"no order delivered yet"}</div></span>${c.plan?`<span class="chip ${c.plan_status==="Active"?"ok":c.plan_status==="Ended"?"":"warn"}">${esc(c.plan)}: ${esc(c.plan_status)}</span>`:""}</div>`).join("")+(l.length>200?`<div class="sub" style="padding:12px 0">Showing 200 of ${l.length}. Search, or download the sheet for all.</div>`:"")||`<div class="empty">${q?"No customer matches.":"No customers yet. They appear here after their first login in the app."}</div>`; }
+function viewCusts(){ if(!S.isAdmin) return ""; const n=(S.custs||[]).length;
+  return `<div class="sechead"><div><h2 class="sec">Customers</h2><div class="sub">${n} customer${n===1?"":"s"}, all kitchens and all dates</div></div><button class="btn primary" type="button" data-act="export" data-v="custs">Download sheet</button></div>
+  <input class="search" id="custSearch" type="search" placeholder="Search name, mobile, area or plan" value="${esc(S.custQ||"")}" aria-label="Search customers" style="width:100%;margin-bottom:14px"><div class="panel" id="custList">${custRows()}</div>`; }
+document.addEventListener("input",e=>{ if(e.target.id==="custSearch"){ S.custQ=e.target.value; $("#custList").innerHTML=custRows(); } });
+
+/* ================= customer app settings ================= */
+const hm = t => { const [h,m]=String(t||"").split(":").map(Number); return `${h%12||12}:${String(m||0).padStart(2,"0")} ${h<12?"am":"pm"}`; };
+function viewShop(){ const c=S.shop; if(!S.isAdmin) return ""; if(!c) return `<div class="panel empty">Loading…</div>`;
+  const li=(a,b)=>`<div class="li"><span>${a}</span><b>${b}</b></div>`;
+  return `<div class="sechead"><div><h2 class="sec">Customer app settings</h2><div class="sub">For all kitchens. Customers see a change within a minute.</div></div><button class="btn primary" type="button" data-act="edit-shop">Edit</button></div>
+  <div class="panel">${li("Orders in the app",`<span class="chip ${c.taking_orders?"ok":"bad"}">${c.taking_orders?"On":"Stopped"}</span>`)}${li("Order hours",`${hm(c.open_from)} to ${hm(c.open_to)}`)}${li("Delivery charge",+c.delivery_fee?rupees(c.delivery_fee):"Free")}${li("Smallest order",+c.min_order?rupees(c.min_order):"No limit")}${li("Delivery range",`${+c.range_km} km`)}${li("Support number",c.support_phone?esc(c.support_phone):`<span class="chip bad">Not set</span>`)}</div>`; }
+function shopDialog(){ const c=S.shop; if(!S.isAdmin||!c) return;
+  openDialog(`<h3>Customer app settings</h3>
+   <label class="field"><span>Orders in the app</span><select name="on">${opts([["1","On"],["0","Stopped, nobody can order"]],c.taking_orders?"1":"0")}</select></label>
+   <div class="row2"><label class="field"><span>Orders start</span><input name="from" type="time" value="${esc(String(c.open_from).slice(0,5))}" required></label>
+   <label class="field"><span>Orders end</span><input name="to" type="time" value="${esc(String(c.open_to).slice(0,5))}" required></label></div>
+   <div class="row2"><label class="field"><span>Delivery charge (₹)</span><input name="fee" type="number" inputmode="decimal" min="0" step="1" value="${+c.delivery_fee}" required></label>
+   <label class="field"><span>Smallest order (₹)</span><input name="min" type="number" inputmode="decimal" min="0" step="1" value="${+c.min_order}" required></label></div>
+   <div class="row2"><label class="field"><span>Delivery range (km)</span><input name="range" type="number" inputmode="decimal" min="1" max="100" step="0.5" value="${+c.range_km}" required></label>
+   <label class="field"><span>Support number</span><input name="phone" inputmode="tel" maxlength="16" value="${esc(c.support_phone)}" placeholder="10-digit mobile" required></label></div>
+   <div class="sub">Customers call and WhatsApp the support number. A pincode listed for an outlet is served even beyond the range.</div>
+   ${actions(true,"Save")}`,
+  async fd=>{ const n=k=>Number(fd.get(k)), from=fd.get("from"), to=fd.get("to"), ph=String(fd.get("phone")||"").replace(/\D/g,"").replace(/^(91|0)(?=\d{10}$)/,"");
+    if(!from||!to||to<=from) return "The end time must be after the start time.";
+    if(!(n("fee")>=0)||!(n("min")>=0)) return "Write amounts of 0 or more.";
+    if(!(n("range")>0&&n("range")<=100)) return "Write a range from 1 to 100 km.";
+    if(!/^[6-9]\d{9}$/.test(ph)) return "Write a 10-digit mobile number for support.";
+    await run(sb.from("shop_settings").update({taking_orders:fd.get("on")==="1",open_from:from,open_to:to,delivery_fee:n("fee"),min_order:n("min"),range_km:n("range"),support_phone:ph}).eq("id",1),"Settings saved");
+    await loadStatic(true); renderView(); });
+}
+
 /* ================= subscribers ================= */
 const isSunday = d => new Date(d+"T00:00:00").getDay()===0;
 const delFor = (sid,d,slot) => S.dels.find(x=>x.subscriber_id===sid && x.ddate===d && x.slot===slot);
 const mealsLeft = s => Math.max(0, s.meals-(S.usage[s.id]||0));
 const slotsOf = s => s.slot==="Lunch + Dinner" ? SLOTS : [s.slot];
+/* No meal on day d: paused, ended, or inside a pause the customer asked for. */
+const planOff = (s,d) => s.status==="Paused" ? !(s.off_from && !s.off_to && d<s.off_from) : s.status!=="Active" || !!(s.off_from && s.off_to && d>=s.off_from && d<s.off_to);
 /* Everyone due on day d. Rows already recorded stay visible even if the plan has since ended or paused. */
 function dueRows(d){
   const rows=[];
   S.subs.forEach(s=>{ let left=mealsLeft(s);
     slotsOf(s).concat(SLOTS.filter(x=>!slotsOf(s).includes(x))).forEach(slot=>{ const rec=delFor(s.id,d,slot);
       if(rec && rec.status!=="Planned"){ rows.push({s,slot,rec,st:rec.status}); if(rec.status==="Packed") left--; return; }
-      if(!slotsOf(s).includes(slot) || s.status!=="Active" || s.start_date>d || isSunday(d) || left<=0) return;
+      if(!slotsOf(s).includes(slot) || planOff(s,d) || s.start_date>d || isSunday(d) || (s.days&&!s.days.includes(new Date(d+"T00:00:00").getDay())) || left<=0) return;
       left--; rows.push({s,slot,rec,st:"Planned"}); }); });
   return rows;
 }
@@ -1640,10 +1680,10 @@ async function autoDishes(){
   await loadLive(); renderView();
 }
 function subPeople(){
-  const rank={Active:0,Paused:1,Ended:2}, list=[...S.subs].sort((a,b)=>rank[a.status]-rank[b.status]||a.name.localeCompare(b.name));
+  const rank={Active:0,Paused:1,Ended:2}, list=[...S.subs].sort((a,b)=>(b.awaiting?1:0)-(a.awaiting?1:0)||rank[a.status]-rank[b.status]||a.name.localeCompare(b.name));
   return list.length?`<div class="people">${list.map(s=>{const l=mealsLeft(s);return `<div class="person"><div class="pn">${esc(s.name)} ${dietChip(s.diet)}${isNewSub(s)&&s.status==="Active"?` <span class="chip acc">New</span>`:""}</div>${S.isAdmin?`<button class="btn small" type="button" data-act="edit-sub" data-id="${esc(s.id)}">Edit</button>`:cleanPhone(s.phone)?`<a class="btn small" href="tel:+91${cleanPhone(s.phone)}">Call</a>`:""}
-    <div class="pm"><span class="chip ${s.status==="Active"?"ok":s.status==="Paused"?"warn":""}">${esc(s.status)}</span><span>${esc(s.plan_name||s.kind)} · ${esc(s.slot)}</span><span class="chip ${l<=2?"warn":""}">${l} of ${s.meals} left</span>${S.isAdmin?`<span class="chip ${s.paid?"ok":"bad"}">${s.paid?"Paid":"Payment due"} ${rupees(s.price)}</span>`:""}${multi()?`<span>${esc(outletName(s.outlet_id))}</span>`:""}</div>
-    <div class="pm"><span>${esc(s.phone)}</span><span>From ${esc(fmtDate(s.start_date))}</span></div></div>`;}).join("")}</div>`:`<div class="panel empty">No subscribers yet. Add your first one with “+ Add subscriber”.</div>`;
+    <div class="pm"><span class="chip ${s.awaiting?"bad":s.status==="Active"?"ok":s.status==="Paused"?"warn":""}">${s.awaiting?"Waiting for payment":esc(s.status)}${s.status==="Paused"&&s.off_from>todayStr()?` from ${esc(fmtDate(s.off_from))}`:s.status==="Active"&&s.off_to>todayStr()?`, meals from ${esc(fmtDate(s.off_to))}`:""}</span><span>${esc(s.plan_name||s.kind)} · ${esc(s.slot)}</span><span class="chip ${l<=2?"warn":""}">${l} of ${s.meals} left</span>${S.isAdmin?`<span class="chip ${s.paid?"ok":"bad"}">${s.paid?"Paid":"Payment due"} ${rupees(s.price)}</span>`:""}${multi()?`<span>${esc(outletName(s.outlet_id))}</span>`:""}</div>
+    <div class="pm"><span>${esc(s.phone)}</span><span>From ${esc(fmtDate(s.start_date))}</span>${s.awaiting&&S.isAdmin?`<button class="btn small primary" type="button" data-act="plan-paid" data-id="${esc(s.id)}">Payment received</button>`:""}</div></div>`;}).join("")}</div>`:`<div class="panel empty">No subscribers yet. Add your first one with “+ Add subscriber”.</div>`;
 }
 function subPlans(){
   return `<div class="tablewrap"><table class="t"><thead><tr><th>Plan</th><th class="num">Meals</th><th class="num">Price</th><th></th></tr></thead><tbody>${S.plans.map(p=>`<tr><td>${esc(p.name)} ${dietChip(p.diet)}${p.active?"":` <span class="chip">Off</span>`}</td><td class="num">${p.meals}</td><td class="num">${rupees(p.price)}</td><td><button class="btn small" type="button" data-act="edit-plan" data-id="${esc(p.id)}">Edit</button></td></tr>`).join("")}</tbody></table></div><p class="sub">A new price applies to new subscribers only.</p>`;
@@ -1757,6 +1797,7 @@ async function exportCsv(k){
   const on=outletName, sn=id=>(S.subs.find(s=>s.id===id)||{}).name||"";
   const t={orders:[["Date","Outlet","Order no","Channel","Items","Amount","Paid","Status","Customer","Note","Reason"],S.orders.map(o=>[o.order_date,on(o.outlet_id),o.code,o.channel,o.items,+o.amount,o.paid?"Yes":"No",o.status,o.customer_name,o.note,(o.times||{}).Reason||""])],
    subs:[["Outlet","Name","Phone","Address","Plan","Type","Slot","Meals","Left","Price","Paid","Start","Status","Note"],S.subs.map(s=>[on(s.outlet_id),s.name,s.phone,s.address,s.plan_name,s.diet,s.slot,s.meals,mealsLeft(s),+s.price,s.paid?"Yes":"No",s.start_date,s.status,s.note])],
+   custs:[["Name","Mobile","Address","Pincode","Joined","Orders delivered","Total spent on orders","Last order","Plan","Plan status"],(S.custs||[]).map(c=>[c.name,c.phone,c.address,c.pincode,istDay(c.joined),+c.orders,+c.spent,c.last_order||"",c.plan,c.plan_status])],
    dels:[["Date","Outlet","Name","Slot","Dish","Status","Reason","By"],S.dels.filter(d=>d.ddate>=S.from&&d.ddate<=S.to).map(d=>[d.ddate,on(d.outlet_id),sn(d.subscriber_id),d.slot,d.dish,d.status,d.reason||"",d.by_name])],
    waste:[["Date","Outlet","Item","Quantity","Unit","Reason","Note","By"],S.waste.map(w=>[w.wdate,on(w.outlet_id),w.item,+w.qty,w.unit,w.reason,w.note,w.by_name])],
    temps:[["Date","Outlet","Place","Temp C","In range","Action","By"],S.temps.map(x=>[x.tdate,on(x.outlet_id),x.place,+x.temp,x.in_range?"Yes":"No",x.action,x.by_name])],
@@ -1764,9 +1805,9 @@ async function exportCsv(k){
    closes:[["Date","Outlet","Cash","UPI and online","Zomato","Swiggy","Other","Total sale","Orders","Sale in app","Opening cash","Cash expenses","UPI expenses","Given to HQ","Taken by","Bank","Slip","Should be","Counted","Difference","Stock counted","Note","By"],(S.closes||[]).filter(c=>c.close_date>=S.from&&c.close_date<=S.to).map(c=>[c.close_date,on(c.outlet_id),+c.cash_sale,+c.upi_sale,+c.zomato_sale,+c.swiggy_sale,+c.other_sale,closeSale(c),c.orders_count,+c.app_sale,+c.opening_cash,+c.cash_expense,+c.upi_expense,+c.to_hq,c.to_hq_note,+c.bank,c.bank_ref,+c.expected_cash,+c.counted_cash,closeDiff(c),c.stock_counted?"Yes":"No",c.note,c.by_name])],
    exps:[["Date","Outlet","Type","For","Paid by","Amount","By"],(S.exps||[]).filter(x=>x.exp_date>=S.from&&x.exp_date<=S.to).map(x=>[x.exp_date,on(x.outlet_id),x.kind,x.item,x.mode,+x.amount,x.by_name])],
    stock:[["Outlet","Item","Category","Kept in","Quantity","Unit","Minimum","Use by"],S.inventory.map(i=>[on(i.outlet_id),i.name,i.category,i.location,invQty(i),i.unit,+i.min_qty,i.expiry||""])],...hqExports(on)}[k];
-  if(!t[1].length) return toast("Nothing to download for these dates.");
+  if(!t[1].length) return toast(k==="custs"?"No customers yet.":"Nothing to download for these dates.");
   const cell=v=>{ let x=String(v??""); if(typeof v!=="number" && /^[=+\-@\t\r]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; };
-  const file=new File(["\ufeff"+[t[0],...t[1]].map(r=>r.map(cell).join(",")).join("\r\n")],`healthorigin-${k}-${S.from}-to-${S.to}.csv`,{type:"text/csv"});
+  const file=new File(["\ufeff"+[t[0],...t[1]].map(r=>r.map(cell).join(",")).join("\r\n")],k==="custs"?`healthorigin-customers-${todayStr()}.csv`:`healthorigin-${k}-${S.from}-to-${S.to}.csv`,{type:"text/csv"});
   const phone=/iphone|ipad|ipod|android/i.test(navigator.userAgent);
   if(phone && navigator.canShare && navigator.canShare({files:[file]})){ try{ await navigator.share({files:[file]}); return; }catch(e){ if(e.name==="AbortError") return; } }
   const a=document.createElement("a"); a.href=URL.createObjectURL(file); a.download=file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),5000);
@@ -1805,9 +1846,10 @@ setInterval(()=>{
   document.querySelectorAll("[data-due]").forEach(el=>{ const o=S.orders.find(x=>x.id===el.dataset.due), d=o&&dueText(o); if(d){ el.textContent=`(${d.t})`; el.parentNode.classList.toggle("late",d.late); const c=el.closest(".ord"); if(c) c.classList.toggle("is-late",d.late); } });
 }, 1000);
 /* Safety net in case the live connection drops: look for new orders every 15 seconds. */
+const ringNow = o => { const f=+(o.times||{}).For; return !f || Date.now()>=f-75*60000; };
 async function loadIncoming(){
   if(!S.isAdmin && !S.isStaff){ S.incoming=[]; return []; }
-  const rows=await fetchAll(()=>{ let q=sb.from("orders").select("*").eq("status","Received").gte("order_date",addDays(todayStr(),-1)); if(!S.isAdmin) q=q.eq("outlet_id",S.profile.outlet_id); return q.order("created_at"); });
+  const rows=(await fetchAll(()=>{ let q=sb.from("orders").select("*").eq("status","Received").gte("order_date",addDays(todayStr(),-1)); if(!S.isAdmin) q=q.eq("outlet_id",S.profile.outlet_id); return q.order("created_at"); })).filter(ringNow);
   const fresh=rows.filter(o=>!S.incoming.some(x=>x.id===o.id)); S.incoming=rows; return fresh;
 }
 setInterval(async()=>{ if(!S.loaded || !S.profile || S.isRider) return; try{ const f=await loadIncoming(); if(f.length) scheduleReload(10); else paintAlerts(); }catch(e){} }, 15000);
@@ -1822,6 +1864,8 @@ function paintAlerts(){
     if(S.isAdmin && n){ const by={}; S.incoming.forEach(o=>(by[o.outlet_id]=by[o.outlet_id]||[]).push(o));
       h=Object.entries(by).map(([id,os])=>`<div class="abar"><span><b>${os.length} new order${os.length>1?"s":""} waiting at ${esc(outletName(id))}</b><br><span class="sub" data-wait="${esc(os[0].id)}">${waitText(os[0])}</span></span><button class="btn small" type="button" data-act="open-alert" data-id="${esc(os[0].id)}">See order</button></div>`).join(""); }
     const hr=new Date().getHours(); if(S.isStaff && S.closes && (hr>=21||hr<5) && S.tab!=="close" && !S.closes.some(c=>c.outlet_id===S.outlet&&c.close_date===bizDay())) h+=`<div class="abar warn"><span><b>Tonight's closing is not done</b><br><span class="sub">Stock count, expenses, sale and cash</span></span><button class="btn small" type="button" data-act="go" data-v="close">Open closing</button></div>`;
+    if(S.isAdmin&&S.shop&&!S.shop.support_phone&&S.tab!=="shop") h+=`<div class="abar warn"><span><b>No support number yet</b><br><span class="sub">Customers cannot call or message you from their app.</span></span><button class="btn small" type="button" data-act="go" data-v="shop">Add it</button></div>`;
+    const aw=S.isAdmin?S.subs.filter(s=>s.awaiting):[]; if(aw.length) h+=`<div class="abar warn"><span><b>${aw.length===1?`${esc(aw[0].name)} bought a plan`:`${aw.length} plans bought in the app`}</b><br><span class="sub">Waiting for payment${aw.length===1?`, ${rupees(aw[0].price)}`:""}. The kitchen sees it after you confirm.</span></span><button class="btn small" type="button" data-act="awaiting">See</button></div>`;
     const ns=newSubs(); if(ns.length && S.tab!=="today") h+=`<div class="abar new"><span><b>${ns.length===1?`New subscription: ${esc(ns[0].name)}`:`${ns.length} new subscriptions`}</b><br><span class="sub">${S.isAdmin?"Waiting for the kitchen to confirm":`Start delivery ${esc(dayWord(ns[0].start_date))}`}</span></span><button class="btn small" type="button" data-act="go" data-v="today">See details</button></div>`;
     if(!S.isAdmin && !soundOn) h+=`<div class="abar warn"><span><b>Order sound is off</b><br><span class="sub">Tap once so this phone can ring for new orders.</span></span><button class="btn small" type="button" data-act="sound">Turn on sound</button></div>`;
     /* Rewrite only on a real change, so a tap that is under way is not lost. */
@@ -1911,6 +1955,9 @@ document.addEventListener("click", e => {
     case "open-alert": return showAlert(id,true);
     case "sound": unlockSound(); if("Notification" in window && Notification.permission==="default") Notification.requestPermission().catch(()=>{}); ring(); return;
     case "sub-seen": return subSeen(id);
+    case "edit-shop": return shopDialog();
+    case "awaiting": S.subView="people"; S.tab="subs"; markTab(); renderView(); window.scrollTo(0,0); return;
+    case "plan-paid": { const s=S.subs.find(x=>x.id===id); if(!s) return; return openDialog(`<h3>Payment received from ${esc(s.name)}?</h3><p class="sub">${esc(s.plan_name)}, ${rupees(s.price)}. The plan starts and ${esc(outletName(s.outlet_id))} gets the new subscription.</p><div class="err"></div><div class="dact"><button class="btn" data-close type="button">Not yet</button><button class="btn primary" type="submit" value="save">Yes, start the plan</button></div>`, async()=>{ await run(sb.from("subscribers").update({paid:true}).eq("id",id),`${s.name}'s plan has started`); scheduleReload(10); }); }
     case "go-day": S.subView="day"; S.tab="subs"; markTab(); renderView(); window.scrollTo(0,0); return;
     case "day": S.from=S.to=addDays(todayStr(),+b.dataset.v); renderHeader(); loadLive().then(renderView); return;
     case "dish-off": return toggleDish(id);
