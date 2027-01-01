@@ -610,7 +610,7 @@ async function loadStatic(quiet){
       fetchAll(()=>sb.from("sops").select("*").order("sort")),
       fetchAll(()=>(S.isPartner?sb.rpc("partner_dishes"):sb.from("recipes").select("*")).order("sort"))]);
     const plans = await fetchAll(()=>sb.from("plans").select("*").order("sort"));
-    if(S.isAdmin){ const q=await sb.from("shop_settings").select("*").maybeSingle(); if(q.error) throw q.error; S.shop=q.data; S.custs=await fetchAll(()=>sb.rpc("customer_list").order("joined",{ascending:false}).order("id")); }
+    if(S.isAdmin){ const q=await sb.from("shop_settings").select("*").maybeSingle(); if(q.error) throw q.error; S.shop=q.data; const w=await sb.rpc("waitlist"); if(w.error) throw w.error; S.wait=w.data||[]; S.custs=await fetchAll(()=>sb.rpc("customer_list").order("joined",{ascending:false}).order("id")); }
     const people = S.isAdmin ? await fetchAll(()=>sb.from("profiles").select("*").order("created_at")) : null;
     S.outlets=o; S.sops=s; S.recipes=r; S.plans=plans; if(people) S.people=people;
     const sig=JSON.stringify([o,S.people]); if(!quiet || sig!==headSig) renderHeader(); headSig=sig;
@@ -1101,11 +1101,11 @@ const ringLeft = o => { const t=o.times||{}, all=Math.max(60000,t.Due-(t.Prepari
 const ring_ = (o,d) => `<div class="ring"><svg viewBox="0 0 74 74" aria-hidden="true"><circle class="tr" cx="37" cy="37" r="30"/><circle class="fg" data-ring="${esc(o.id)}" cx="37" cy="37" r="30" stroke-dasharray="${RC.toFixed(1)}" stroke-dashoffset="${(RC*(1-(d.late?1:ringLeft(o)))).toFixed(1)}"/></svg><div><b data-left="${esc(o.id)}">${d.t}</b><span class="sub">Ready by ${fmtTime(o.times.Due)}</span></div></div>`;
 const SCOL={Received:"#C8102E",Preparing:"#C2540A",Ready:"#1C5C38",Dispatched:"#1D5FA8",Delivered:"#1A7F37",Cancelled:"#6B6B6B","Not delivered":"#C8102E"};
 function ticket(o){
-  const next=NEXT_LABEL[o.status], t=o.times||{}, d=o.status==="Preparing"?dueText(o):null, late=!!(d&&d.late), done=["Delivered","Cancelled","Not delivered"].includes(o.status);
-  const steps=[["Received","Placed"],["Preparing","Accepted"],["Ready","Ready"],["Dispatched","Picked up"],["Delivered","Delivered"]];
+  const next=o.pickup&&o.status==="Ready"?"Handed to customer":NEXT_LABEL[o.status], t=o.times||{}, d=o.status==="Preparing"?dueText(o):null, late=!!(d&&d.late), done=["Delivered","Cancelled","Not delivered"].includes(o.status);
+  const steps=o.pickup?[["Received","Placed"],["Preparing","Accepted"],["Ready","Ready"],["Delivered","Handed over"]]:[["Received","Placed"],["Preparing","Accepted"],["Ready","Ready"],["Dispatched","Picked up"],["Delivered","Delivered"]];
   const phone=cleanPhone(o.customer_phone);
   return `<article class="ord${late?" is-late":""}" style="${late?"":`--sc:${SCOL[o.status]||"var(--accent)"}`}">
-    <div><div class="otop"><span class="chip acc">${esc(o.channel||"")}</span>${o.status==="Preparing"?"":`<span class="chip ${STATUS_CHIP[o.status]||""}">${esc(statusName(o.status))}</span>`}</div>
+    <div><div class="otop"><span class="chip acc">${esc(o.channel||"")}</span>${o.pickup?`<span class="chip warn">Takeaway</span>`:""}${o.status==="Preparing"?"":`<span class="chip ${STATUS_CHIP[o.status]||""}">${esc(statusName(o.status))}</span>`}</div>
       <div class="otop"><div class="oid">ID: <b>${esc(o.code||"—")}</b><br>${esc(outletName(o.outlet_id))}</div><div class="oprint"><button class="btn small" type="button" data-act="print" data-v="kot" data-id="${esc(o.id)}">KOT</button><button class="btn small" type="button" data-act="print" data-v="order" data-id="${esc(o.id)}">Order</button></div></div>
       ${o.customer_name||phone?`<div class="cust"><b>${esc(o.customer_name||"Customer")}</b>${phone?`<a class="btn small" href="tel:+91${phone}">Call</a>`:""}</div>`:""}
       ${o.address?`<div class="sub">${esc(o.address)}</div>`:""}
@@ -1398,10 +1398,11 @@ function orderDialog(o){
 }
 async function advance(id){
   const o=S.orders.find(x=>x.id===id); if(!o) return;
-  const next=STATUSES[STATUSES.indexOf(o.status)+1]; if(!next) return;
+  const next=o.pickup&&o.status==="Ready"?"Delivered":STATUSES[STATUSES.indexOf(o.status)+1]; if(!next) return;
   const times={...(o.times||{}),[next]:Date.now()};
+  if(o.pickup&&next==="Delivered"&&!o.paid&&+o.amount) times.Collected=+o.amount;   // paid at the counter
   const prev=o.status; o.status=next; o.times=times; renderView();
-  try{ await run(sb.from("orders").update({status:next,times}).eq("id",id), `#${o.code}: ${NEXT_LABEL[prev].toLowerCase()}`); }catch(e){ scheduleReload(10); }
+  try{ await run(sb.from("orders").update({status:next,times}).eq("id",id), `#${o.code}: ${o.pickup&&next==="Delivered"?"handed over":NEXT_LABEL[prev].toLowerCase()}`); }catch(e){ scheduleReload(10); }
 }
 function itemDialog(it){
   if(!S.isAdmin) return;
@@ -1578,7 +1579,8 @@ const hm = t => { const [h,m]=String(t||"").split(":").map(Number); return `${h%
 function viewShop(){ const c=S.shop; if(!S.isAdmin) return ""; if(!c) return `<div class="panel empty">Loading…</div>`;
   const li=(a,b)=>`<div class="li"><span>${a}</span><b>${b}</b></div>`;
   return `<div class="sechead"><div><h2 class="sec">Customer app settings</h2><div class="sub">For all kitchens. Customers see a change within a minute.</div></div><button class="btn primary" type="button" data-act="edit-shop">Edit</button></div>
-  <div class="panel">${li("Orders in the app",`<span class="chip ${c.taking_orders?"ok":"bad"}">${c.taking_orders?"On":"Stopped"}</span>`)}${li("Order hours",`${hm(c.open_from)} to ${hm(c.open_to)}`)}${li("Delivery charge",+c.delivery_fee?rupees(c.delivery_fee):"Free")}${li("Smallest order",+c.min_order?rupees(c.min_order):"No limit")}${li("Delivery range",`${+c.range_km} km`)}${li("Support number",c.support_phone?esc(c.support_phone):`<span class="chip bad">Not set</span>`)}</div>`; }
+  <div class="panel">${li("Orders in the app",`<span class="chip ${c.taking_orders?"ok":"bad"}">${c.taking_orders?"On":"Stopped"}</span>`)}${li("Order hours",`${hm(c.open_from)} to ${hm(c.open_to)}`)}${li("Delivery charge",+c.delivery_fee?rupees(c.delivery_fee):"Free")}${li("Smallest order",+c.min_order?rupees(c.min_order):"No limit")}${li("Delivery range",`${+c.range_km} km`)}${li("Plans per kitchen, each meal time",+c.plan_limit)}${li("Single meals",c.single_orders?"Delivery":"Takeaway only")}${li("Support number",c.support_phone?esc(c.support_phone):`<span class="chip bad">Not set</span>`)}</div>
+  <div class="sechead" style="margin-top:18px"><div><h2 class="sec">Waiting list</h2><div class="sub">${(S.wait||[]).length} waiting for a place in a full kitchen</div></div></div><div class="panel">${(S.wait||[]).map(w=>`<div class="li"><span><b>${esc(w.name||"No name yet")}</b> <span class="sub">${esc(w.phone)}</span><div class="sub">${esc(outletName(w.outlet_id))}, ${esc(w.slot)}${w.plan_name?`, ${esc(w.plan_name)}`:""}</div></span><span><a class="btn small" href="tel:+91${esc(cleanPhone(w.phone))}">Call</a> <button class="btn small" type="button" data-act="wait-done" data-id="${esc(w.id)}">Remove</button></span></div>`).join("")||`<div class="empty">Nobody is waiting.</div>`}</div>`; }
 function shopDialog(){ const c=S.shop; if(!S.isAdmin||!c) return;
   openDialog(`<h3>Customer app settings</h3>
    <label class="field"><span>Orders in the app</span><select name="on">${opts([["1","On"],["0","Stopped, nobody can order"]],c.taking_orders?"1":"0")}</select></label>
@@ -1588,6 +1590,8 @@ function shopDialog(){ const c=S.shop; if(!S.isAdmin||!c) return;
    <label class="field"><span>Smallest order (₹)</span><input name="min" type="number" inputmode="decimal" min="0" step="1" value="${+c.min_order}" required></label></div>
    <div class="row2"><label class="field"><span>Delivery range (km)</span><input name="range" type="number" inputmode="decimal" min="1" max="100" step="0.5" value="${+c.range_km}" required></label>
    <label class="field"><span>Support number</span><input name="phone" inputmode="tel" maxlength="16" value="${esc(c.support_phone)}" placeholder="10-digit mobile" required></label></div>
+   <div class="row2"><label class="field"><span>Plans per kitchen, each meal time</span><input name="limit" type="number" inputmode="numeric" min="1" max="500" step="1" value="${+c.plan_limit}" required></label>
+   <label class="field"><span>Single meals</span><select name="single">${opts([["0","Takeaway only"],["1","Delivery"]],c.single_orders?"1":"0")}</select></label></div>
    <div class="sub">Customers call and WhatsApp the support number. A pincode listed for an outlet is served even beyond the range.</div>
    ${actions(true,"Save")}`,
   async fd=>{ const n=k=>Number(fd.get(k)), from=fd.get("from"), to=fd.get("to"), ph=String(fd.get("phone")||"").replace(/\D/g,"").replace(/^(91|0)(?=\d{10}$)/,"");
@@ -1595,7 +1599,8 @@ function shopDialog(){ const c=S.shop; if(!S.isAdmin||!c) return;
     if(!(n("fee")>=0)||!(n("min")>=0)) return "Write amounts of 0 or more.";
     if(!(n("range")>0&&n("range")<=100)) return "Write a range from 1 to 100 km.";
     if(!/^[6-9]\d{9}$/.test(ph)) return "Write a 10-digit mobile number for support.";
-    await run(sb.from("shop_settings").update({taking_orders:fd.get("on")==="1",open_from:from,open_to:to,delivery_fee:n("fee"),min_order:n("min"),range_km:n("range"),support_phone:ph}).eq("id",1),"Settings saved");
+    if(!(Number.isInteger(n("limit"))&&n("limit")>=1&&n("limit")<=500)) return "Write a plan limit from 1 to 500.";
+    await run(sb.from("shop_settings").update({plan_limit:n("limit"),single_orders:fd.get("single")==="1",taking_orders:fd.get("on")==="1",open_from:from,open_to:to,delivery_fee:n("fee"),min_order:n("min"),range_km:n("range"),support_phone:ph}).eq("id",1),"Settings saved");
     await loadStatic(true); renderView(); });
 }
 
@@ -1609,7 +1614,7 @@ const planOff = (s,d) => s.status==="Paused" ? !(s.off_from && !s.off_to && d<s.
 /* Everyone due on day d. Rows already recorded stay visible even if the plan has since ended or paused. */
 function dueRows(d){
   const rows=[];
-  S.subs.forEach(s=>{ let left=mealsLeft(s);
+  S.subs.forEach(x=>{ const s=x.addr_from&&d<x.addr_from?{...x,address:x.prev_address,pincode:x.prev_pincode,lat:x.prev_lat,lng:x.prev_lng}:x; let left=mealsLeft(s);
     slotsOf(s).concat(SLOTS.filter(x=>!slotsOf(s).includes(x))).forEach(slot=>{ const rec=delFor(s.id,d,slot);
       if(rec && rec.status!=="Planned"){ rows.push({s,slot,rec,st:rec.status}); if(rec.status==="Packed") left--; return; }
       if(!slotsOf(s).includes(slot) || planOff(s,d) || s.start_date>d || isSunday(d) || (s.days&&!s.days.includes(new Date(d+"T00:00:00").getDay())) || left<=0) return;
@@ -1956,6 +1961,7 @@ document.addEventListener("click", e => {
     case "sound": unlockSound(); if("Notification" in window && Notification.permission==="default") Notification.requestPermission().catch(()=>{}); ring(); return;
     case "sub-seen": return subSeen(id);
     case "edit-shop": return shopDialog();
+    case "wait-done": return run(sb.from("plan_waitlist").delete().eq("id",id),"Removed from the waiting list").then(()=>{ S.wait=S.wait.filter(w=>w.id!==id); renderView(); }).catch(()=>{});
     case "awaiting": S.subView="people"; S.tab="subs"; markTab(); renderView(); window.scrollTo(0,0); return;
     case "plan-paid": { const s=S.subs.find(x=>x.id===id); if(!s) return; return openDialog(`<h3>Payment received from ${esc(s.name)}?</h3><p class="sub">${esc(s.plan_name)}, ${rupees(s.price)}. The plan starts and ${esc(outletName(s.outlet_id))} gets the new subscription.</p><div class="err"></div><div class="dact"><button class="btn" data-close type="button">Not yet</button><button class="btn primary" type="submit" value="save">Yes, start the plan</button></div>`, async()=>{ await run(sb.from("subscribers").update({paid:true}).eq("id",id),`${s.name}'s plan has started`); scheduleReload(10); }); }
     case "go-day": S.subView="day"; S.tab="subs"; markTab(); renderView(); window.scrollTo(0,0); return;
