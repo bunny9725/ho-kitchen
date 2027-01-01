@@ -1,5 +1,5 @@
 // HealthOrigin Kitchen — offline shell. Data always comes live from the database.
-const CACHE = "ho-kitchen-v15";
+const CACHE = "ho-kitchen-v16";
 const SHELL = ["./", "index.html", "config.js", "supabase.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "logo.png", "img/chicken.jpg", "img/egg.jpg", "img/korean.jpg", "img/ktofu.jpg", "img/paneer.jpg", "img/tandoori.jpg", "img/tofu.jpg"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

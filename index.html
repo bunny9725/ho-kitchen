@@ -1579,7 +1579,7 @@ const hm = t => { const [h,m]=String(t||"").split(":").map(Number); return `${h%
 function viewShop(){ const c=S.shop; if(!S.isAdmin) return ""; if(!c) return `<div class="panel empty">Loading…</div>`;
   const li=(a,b)=>`<div class="li"><span>${a}</span><b>${b}</b></div>`;
   return `<div class="sechead"><div><h2 class="sec">Customer app settings</h2><div class="sub">For all kitchens. Customers see a change within a minute.</div></div><button class="btn primary" type="button" data-act="edit-shop">Edit</button></div>
-  <div class="panel">${li("Orders in the app",`<span class="chip ${c.taking_orders?"ok":"bad"}">${c.taking_orders?"On":"Stopped"}</span>`)}${li("Order hours",`${hm(c.open_from)} to ${hm(c.open_to)}`)}${li("Delivery charge",+c.delivery_fee?rupees(c.delivery_fee):"Free")}${li("Smallest order",+c.min_order?rupees(c.min_order):"No limit")}${li("Delivery range",`${+c.range_km} km`)}${li("Plans per kitchen, each meal time",+c.plan_limit)}${li("Single meals",c.single_orders?"Delivery":"Takeaway only")}${li("Support number",c.support_phone?esc(c.support_phone):`<span class="chip bad">Not set</span>`)}</div>
+  <div class="panel">${li("Orders in the app",`<span class="chip ${c.taking_orders?"ok":"bad"}">${c.taking_orders?"On":"Stopped"}</span>`)}${li("Order hours",`${hm(c.open_from)} to ${hm(c.open_to)}`)}${li("Delivery charge",+c.delivery_fee?rupees(c.delivery_fee):"Free")}${li("Smallest order",+c.min_order?rupees(c.min_order):"No limit")}${li("Delivery range",`${+c.range_km} km`)}${S.outlets.filter(o=>o.active).map(o=>li(`Plan limit, ${esc(o.name)} (each meal time)`,+(o.plan_limit||c.plan_limit))).join("")}${li("Single meals",c.single_orders?"Delivery":"Takeaway only")}${li("Support number",c.support_phone?esc(c.support_phone):`<span class="chip bad">Not set</span>`)}</div>
   <div class="sechead" style="margin-top:18px"><div><h2 class="sec">Waiting list</h2><div class="sub">${(S.wait||[]).length} waiting for a place in a full kitchen</div></div></div><div class="panel">${(S.wait||[]).map(w=>`<div class="li"><span><b>${esc(w.name||"No name yet")}</b> <span class="sub">${esc(w.phone)}</span><div class="sub">${esc(outletName(w.outlet_id))}, ${esc(w.slot)}${w.plan_name?`, ${esc(w.plan_name)}`:""}</div></span><span><a class="btn small" href="tel:+91${esc(cleanPhone(w.phone))}">Call</a> <button class="btn small" type="button" data-act="wait-done" data-id="${esc(w.id)}">Remove</button></span></div>`).join("")||`<div class="empty">Nobody is waiting.</div>`}</div>`; }
 function shopDialog(){ const c=S.shop; if(!S.isAdmin||!c) return;
   openDialog(`<h3>Customer app settings</h3>
@@ -1590,8 +1590,9 @@ function shopDialog(){ const c=S.shop; if(!S.isAdmin||!c) return;
    <label class="field"><span>Smallest order (₹)</span><input name="min" type="number" inputmode="decimal" min="0" step="1" value="${+c.min_order}" required></label></div>
    <div class="row2"><label class="field"><span>Delivery range (km)</span><input name="range" type="number" inputmode="decimal" min="1" max="100" step="0.5" value="${+c.range_km}" required></label>
    <label class="field"><span>Support number</span><input name="phone" inputmode="tel" maxlength="16" value="${esc(c.support_phone)}" placeholder="10-digit mobile" required></label></div>
-   <div class="row2"><label class="field"><span>Plans per kitchen, each meal time</span><input name="limit" type="number" inputmode="numeric" min="1" max="500" step="1" value="${+c.plan_limit}" required></label>
-   <label class="field"><span>Single meals</span><select name="single">${opts([["0","Takeaway only"],["1","Delivery"]],c.single_orders?"1":"0")}</select></label></div>
+   <div class="sub">Plan limit of each kitchen, for lunch and for dinner.</div>
+   <div class="row2">${S.outlets.filter(o=>o.active).map(o=>`<label class="field"><span>${esc(o.name)}</span><input name="limit_${esc(o.id)}" type="number" inputmode="numeric" min="1" max="500" step="1" value="${+(o.plan_limit||c.plan_limit)}" required></label>`).join("")}</div>
+   <div class="row2"><label class="field"><span>Single meals</span><select name="single">${opts([["0","Takeaway only"],["1","Delivery"]],c.single_orders?"1":"0")}</select></label></div>
    <div class="sub">Customers call and WhatsApp the support number. A pincode listed for an outlet is served even beyond the range.</div>
    ${actions(true,"Save")}`,
   async fd=>{ const n=k=>Number(fd.get(k)), from=fd.get("from"), to=fd.get("to"), ph=String(fd.get("phone")||"").replace(/\D/g,"").replace(/^(91|0)(?=\d{10}$)/,"");
@@ -1599,8 +1600,10 @@ function shopDialog(){ const c=S.shop; if(!S.isAdmin||!c) return;
     if(!(n("fee")>=0)||!(n("min")>=0)) return "Write amounts of 0 or more.";
     if(!(n("range")>0&&n("range")<=100)) return "Write a range from 1 to 100 km.";
     if(!/^[6-9]\d{9}$/.test(ph)) return "Write a 10-digit mobile number for support.";
-    if(!(Number.isInteger(n("limit"))&&n("limit")>=1&&n("limit")<=500)) return "Write a plan limit from 1 to 500.";
-    await run(sb.from("shop_settings").update({plan_limit:n("limit"),single_orders:fd.get("single")==="1",taking_orders:fd.get("on")==="1",open_from:from,open_to:to,delivery_fee:n("fee"),min_order:n("min"),range_km:n("range"),support_phone:ph}).eq("id",1),"Settings saved");
+    const lim=S.outlets.filter(o=>o.active).map(o=>[o.id,n("limit_"+o.id)]);
+    if(lim.some(([,v])=>!(Number.isInteger(v)&&v>=1&&v<=500))) return "Write a plan limit from 1 to 500.";
+    for(const [id,v] of lim) await run(sb.from("outlets").update({plan_limit:v}).eq("id",id));
+    await run(sb.from("shop_settings").update({single_orders:fd.get("single")==="1",taking_orders:fd.get("on")==="1",open_from:from,open_to:to,delivery_fee:n("fee"),min_order:n("min"),range_km:n("range"),support_phone:ph}).eq("id",1),"Settings saved");
     await loadStatic(true); renderView(); });
 }
 
